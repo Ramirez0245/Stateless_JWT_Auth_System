@@ -2,6 +2,7 @@ using AuthApi.DTOs;
 using AuthApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace AuthApi.Controllers;
 
@@ -29,6 +30,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("login")]
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     public async Task<IActionResult> Login(LoginRequest request, CancellationToken ct)
     {
         var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
@@ -70,7 +72,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("logout-all")]
-    [Authorize]
+    [Authorize] 
     public async Task<IActionResult> LogoutAll(CancellationToken ct)
     {
         if (!Guid.TryParse(User.FindFirst("sub")?.Value, out var userId))

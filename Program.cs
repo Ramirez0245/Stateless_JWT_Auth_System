@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using AuthApi.Data;
 using AuthApi.Options;
 using AuthApi.Services;
@@ -10,6 +11,8 @@ var builder = WebApplication.CreateBuilder(args);
 // ---- Options (fail fast on bad config) ----
 builder.Services.Configure<JwtOptions>(
     builder.Configuration.GetSection(JwtOptions.Section));
+builder.Services.Configure<LockoutOptions>(
+    builder.Configuration.GetSection(LockoutOptions.Section));    
 
 var jwt = builder.Configuration.GetSection(JwtOptions.Section).Get<JwtOptions>()
     ?? throw new InvalidOperationException("Missing 'Jwt' configuration.");
@@ -37,6 +40,8 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     IPasswordService is requested, for the lifetime of the application. */
 builder.Services.AddSingleton<IPasswordService, PasswordService>();
 builder.Services.AddSingleton<ITokenService, TokenService>();
+builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddHostedService<TokenCleanupService>();
 
 // ---- Authentication / Authorization ----
 builder.Services
@@ -61,13 +66,77 @@ builder.Services
         };
     });
 
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(o =>
+{
+    o.AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
+});
+
+// ---- Rate limiting ----
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    o.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
+builder.Services.AddAuthorization(o =>
+{
+    o.AddPolicy("AdminOnly", p => p.RequireRole("Admin"));
+});
+
+// ---- Rate limiting ----
+builder.Services.AddRateLimiter(o =>
+{
+    o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    o.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
 builder.Services.AddControllers();
 builder.Services.AddScoped<IAuthService, AuthService>();
 
 var app = builder.Build();
 
+
 app.UseHttpsRedirection();
+
+// ---- Security headers ----
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.OnStarting(() =>
+    {
+        var h = ctx.Response.Headers;
+        h["X-Content-Type-Options"] = "nosniff";
+        h["X-Frame-Options"] = "DENY";
+        h["Referrer-Policy"] = "no-referrer";
+
+        if (ctx.Request.Path.StartsWithSegments("/api/auth"))
+        {
+            h["Cache-Control"] = "no-store";
+            h["Pragma"] = "no-cache";
+        }
+        return Task.CompletedTask;
+    });
+    await next();
+});
+
+app.UseRateLimiter();
 app.UseAuthentication();   // must come before UseAuthorization
 app.UseAuthorization();
 app.MapControllers();

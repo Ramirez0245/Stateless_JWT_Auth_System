@@ -16,18 +16,20 @@ public class AuthService : IAuthService
     private readonly IPasswordService _passwords;
     private readonly ITokenService _tokens;
     private readonly JwtOptions _jwt;
-
+    private readonly LockoutOptions _lockout;
     private const string InvalidTokenMessage = "Invalid or expired refresh token.";
     public AuthService(
         AppDbContext db,
         IPasswordService passwords,
         ITokenService tokens,
-        IOptions<JwtOptions> jwt)
+        IOptions<JwtOptions> jwt, 
+        IOptions<LockoutOptions> lockout)
     {
         _db = db;
         _passwords = passwords;
         _tokens = tokens;
         _jwt = jwt.Value;
+        _lockout = lockout.Value;
     }
 
     // 
@@ -69,26 +71,41 @@ public class AuthService : IAuthService
     public async Task<AuthResult<AuthResponse>> LoginAsync(
         LoginRequest request, string? ipAddress, CancellationToken ct)
     {
-        // Cap input length so nobody can force expensive hashing of huge strings
+        var invalid = new AuthResult<AuthResponse>(null, AuthFailure.InvalidCredentials, InvalidCredsMessage);
+
         if (request.Password.Length > PasswordPolicy.MaxLength)
-            return new(null, AuthFailure.InvalidCredentials, InvalidCredsMessage);
+            return invalid;
 
         var email = NormalizeEmail(request.Email);
         var user = await _db.Users.SingleOrDefaultAsync(u => u.Email == email, ct);
 
         if (user is null)
         {
-            // Burn the same CPU time as a real check to blunt timing-based user enumeration
             _passwords.Verify(_passwords.DummyHash, request.Password);
-            return new(null, AuthFailure.InvalidCredentials, InvalidCredsMessage);
+            return invalid;
+        }
+
+        var now = DateTime.UtcNow;
+
+        // Locked: same generic error and same CPU cost, so lockout state isn't revealed
+        if (user.LockoutEndUtc is { } lockoutEnd && lockoutEnd > now)
+        {
+            _passwords.Verify(_passwords.DummyHash, request.Password);
+            return invalid;
         }
 
         var verify = _passwords.Verify(user.PasswordHash, request.Password);
         if (verify == PasswordVerifyResult.Failed)
-            return new(null, AuthFailure.InvalidCredentials, InvalidCredsMessage);
+        {
+            await RegisterFailedLoginAsync(user.Id, now, ct);
+            return invalid;
+        }
 
         if (verify == PasswordVerifyResult.SuccessRehashNeeded)
             user.PasswordHash = _passwords.Hash(request.Password);
+
+        user.FailedLoginCount = 0;
+        user.LockoutEndUtc = null;
 
         var (response, refreshEntity) = BuildTokens(user, ipAddress);
         _db.RefreshTokens.Add(refreshEntity);
@@ -97,6 +114,23 @@ public class AuthService : IAuthService
         return new(response);
     }
 
+    private async Task RegisterFailedLoginAsync(Guid userId, DateTime now, CancellationToken ct)
+    {
+        // Atomic increment: concurrent guesses can't overwrite each other's count
+        await _db.Users
+            .Where(u => u.Id == userId)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.FailedLoginCount, u => u.FailedLoginCount + 1), ct);
+
+        var lockedUntil = now.AddMinutes(_lockout.LockoutMinutes);
+        var max = _lockout.MaxFailedAttempts;
+
+        // Only fires once the threshold is reached; resets the counter when it does
+        await _db.Users
+            .Where(u => u.Id == userId && u.FailedLoginCount >= max)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(u => u.LockoutEndUtc, lockedUntil)
+                .SetProperty(u => u.FailedLoginCount, 0), ct);
+    }
     // Builds an access token + a new (unsaved) refresh token entity
     private (AuthResponse Response, RefreshToken Entity) BuildTokens(User user, string? ip)
     {
