@@ -4,7 +4,7 @@ using AuthApi.Models;
 using AuthApi.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using MySqlConnector;
+using Microsoft.Data.Sqlite;     
 
 namespace AuthApi.Services;
 
@@ -59,7 +59,7 @@ public class AuthService : IAuthService
             await _db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex)
-            when (ex.InnerException is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry })
+            when (ex.InnerException is SqliteException { SqliteErrorCode: 19 }) // SQLITE_CONSTRAINT
         {
             // Lost a race with a concurrent registration of the same email
             return new(null, AuthFailure.EmailTaken, "Email is already registered.");

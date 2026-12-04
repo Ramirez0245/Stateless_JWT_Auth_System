@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.git/
+.vs/
+.env
+data/
+*.db
+*.db-shm
+*.db-wal
+nginx/
+docker-compose.yml
+
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

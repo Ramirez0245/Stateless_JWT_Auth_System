@@ -127,3 +127,4 @@ E:\Programming Software Development\Docker\Docker_Aurora_App\docker-dootnet-auro
 E:\Programming Software Development\Docker\Docker_Aurora_App\docker-dootnet-aurora-webapp\New_AuroraApp\AuthApi\obj\Debug\net9.0\AuthApi.pdb
 E:\Programming Software Development\Docker\Docker_Aurora_App\docker-dootnet-aurora-webapp\New_AuroraApp\AuthApi\obj\Debug\net9.0\AuthApi.genruntimeconfig.cache
 E:\Programming Software Development\Docker\Docker_Aurora_App\docker-dootnet-aurora-webapp\New_AuroraApp\AuthApi\obj\Debug\net9.0\ref\AuthApi.dll
+E:\Programming Software Development\Docker\Docker_Aurora_App\docker-dootnet-aurora-webapp\New_AuroraApp\authapi\obj\Debug\net9.0\AuthApi.sourcelink.json
