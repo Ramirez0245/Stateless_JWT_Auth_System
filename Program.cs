@@ -105,9 +105,11 @@ using (var scope = app.Services.CreateScope())
     db.Database.ExecuteSqlRaw("PRAGMA journal_mode=WAL;");
 }
 
-
-app.UseHttpsRedirection();
-
+// The official images set DOTNET_RUNNING_IN_CONTAINER=true, so we can key off that.
+// In a container, TLS is terminated upstream; redirecting would just fail
+if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") != "true")
+    app.UseHttpsRedirection();
+    
 // ---- Security headers ----
 app.Use(async (ctx, next) =>
 {
